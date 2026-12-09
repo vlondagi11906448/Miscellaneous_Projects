@@ -1,0 +1,70 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Virtual Environments
+venv/
+env/
+ENV/
+.env/
+.venv/
+
+# Environment variables / secrets
+.env
+.env.*
+.env.local
+instance/
+secrets.toml
+
+# Database local files
+*.sqlite3
+*.db
+
+# Logs and temporary files
+logs/
+*.log
+
+# IDE and Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+.vs/
+.slnx
+
+# VS Code & System files
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Testing & Code Quality Caches
+.pytest_cache/
+.htmlcov/
+.coverage
+.coverage.*
+.ruff_cache/
+.mypy_cache/
+
+# Web Framework Specific files
+local_settings.py
+db.sqlite3
+db.sqlite3-journal
+
+# Build and Packaging Outputs
+build/
+dist/
+*.egg-info/
+*.dist-info/
+.eggs/
+
+# Project Specific Files and Folders
+Resources/
+.github/copilot-instructions.md
+*_tmp_test*
+
+# Local GitHub token for private-repo update checks
+.github_token
