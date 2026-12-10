@@ -1,4 +1,5 @@
 import re
+import fnmatch
 import PyUber
 import pandas as pd
 import numpy as np
@@ -32,20 +33,43 @@ D1D_XEUS_CONN_PARAMS = {
     "trusted_connection": "yes"
 }
 
-LINE_VIEW_CSV = r"C:\Users\vlondagi\source\repos\Miscellaneous_Projects\LEO_TGR_Lot_Tagging\POTS_LineView.csv"
+ROOT_DIR = "C:/Users/vlondagi/source/repos/Miscellaneous_Projects/LEO_TGR_Lot_Tagging/"
+
+LINE_VIEW_CSV = f"{ROOT_DIR}/POTS_LineView.csv"
+
+RECIPE_DECODER = f"{ROOT_DIR}/LEO_TGR_Recipe_Decoder.xlsx"
+
+POR_DEFECT_MONITOR_LAYERS = f"{ROOT_DIR}/POR_Defect_Monitor_Layers.csv"
 
 LINE_VIEW_COLS_TO_DROP = ["#", "TL", "UE", "Week", "FLS", "UTP", "Qual", "Inv", "PROD", "No Path", "IP", "PROD IP", "Hold", 
                           "Hot", "Stores", "CS Outs", "CW Outs", "CW Prod Outs", "PS Outs", "DB", "PW Outs", "PW Prod Outs", 
                           "CS CT", "4WK CT", "AVG HAO", "MAX HAO", "CT Goal", "CS", "CW Pace", "Max Tool Hr", "Roads", "# Layers", "ABA"]
 
-OUTPUT_XLSX = r"C:\Users\vlondagi\source\repos\Miscellaneous_Python_Projects\LEO_TGR_Lot_Tagging\LEO_TGR_Formatted_Output.xlsx"
+AM_MODELS = ["LEO_CU_PRODUCTION", "LEO_NC_PRODUCTION"]
 
-OUTPUT_SCHEMA = ["Process_Order", "Segment", "TGR_LEO_Operation", "Operation_Long_Description",
+OUTPUT_XLSX = f"{ROOT_DIR}/LEO_TGR_Formatted_Output.xlsx"
+
+OUTPUT_SCHEMA = ["Process_Order", "Segment", "LEO_Operation", "CHEM", "Operation_Long_Description",
                  "Segment_Day", "DefRed_Monitor", "CD", "CD_Oper_Long_Description", "ETEST"]
+
+# Operation -> CHEM overrides; these bypass the recipe decoder pattern matching
+# (the RECIPE_NAME is still pulled from AMCT).
+CHEM_EXCEPTIONS = {"228321": "CDAP"}
 
 DEFRED_SUFFIXES = {"S", "R", "C"}
 DEFRED_REQUIRED_SUFFIXES = {"S", "R"}  # scan + review required; class optional
 DEFRED_LONG_DESC_KEYWORDS = ("SCAN", "SCN", "REVIEW", "REV", "CLASS", "CLS")
+
+# -------- DefRed_Monitor POR filtering --------
+# True  -> DefRed_Monitor only shows POR defect monitor layers (from the
+#          POR_Defect_Monitor_Layers CSV, prefix-matched). Blocks with no POR
+#          monitor fall back to their non-POR layers labeled (NON-POR) plus the
+#          nearest POR monitor downstream in the same segment labeled
+#          (DOWNSTREAM LAYER).
+# False -> previous behavior: all complete defred groups shown, no POR filtering.
+POR_LAYERS_ONLY = True
+DEFRED_NON_POR_LABEL = "(NON-POR)"
+DEFRED_DOWNSTREAM_LABEL = "(DOWNSTREAM LAYER)"
 
 OPER_FILL_NO_HASH = "C0F1C8"  # long description does NOT contain '#'
 OPER_FILL_HASH = "FBE2D5"     # long description contains '#'
@@ -83,12 +107,46 @@ WHERE
 
     return sql_cqt_oper_list
 
+
+def sql_amct(*args, **kwargs):
+    model_name_conditions = [f"am5.am_ldr_modelname LIKE '{model}'" for model in AM_MODELS]
+
+    sql_amct = f"""
+            SELECT 
+                 modelname AS modelname
+                ,objectname AS objectname
+                ,operation AS operation
+                ,recipe_name AS recipe_name
+                ,ct_file AS ct_file
+        FROM
+        (
+        SELECT  
+                 am5.am_ldr_modelname AS modelname
+                ,am5.am_ldr_objectname AS objectname
+                ,am5.operation AS operation
+                ,am5.recipe_name AS recipe_name
+                ,am5.recipe AS recipe
+                ,am5.ct_file AS ct_file
+        FROM 
+        F_AM_F3 am5
+        WHERE
+        ({'\n OR '.join(model_name_conditions)})
+        AND      am5.ct_file != '*'
+        )
+        ORDER BY
+                    4 Asc
+    """
+
+    return sql_amct
+
 # =================================================== FUNCTIONS ===================================================
 
-def run_query(sql, connection_params, print_cols=False, print_head=False):
+def run_query(sql, connection_params, print_cols=False, print_head=False, msg=None):
     try:
         # Create a connection object
         connection = PyUber.connect(**connection_params)
+        if msg:
+            print(msg)
         print("Connection successful")
 
         # Define your SQL query
@@ -238,24 +296,69 @@ def compute_complete_defred_keys(df_lineview):
     return resolved_map, complete_keys
 
 
-def format_defred_monitor(groups, require_full_set=False):
+def build_por_layer_set(df_por_defect_monitor_layers):
+    """Build the set of normalized POR defect monitor layer keys (upper-cased,
+    '#' stripped) from the POR_Defect_Monitor_Layers CSV."""
+    return {str(layer).strip().upper().lstrip("#")
+            for layer in df_por_defect_monitor_layers["POR_Defect_Monitor_Layers"].dropna()}
+
+
+def build_oper_chem_map(df_amct, df_recipe_decoder, exceptions=None):
+    """Map each AMCT operation to its (CHEM, RECIPE_NAME) pair.
+
+    CHEM is resolved by matching the AMCT RECIPE_NAME against the decoder's
+    wildcard RECIPE_STRING_PATTERN. Operations present in `exceptions`
+    ({oper: chem}) use the given chem instead of pattern matching, but still
+    pull the RECIPE_NAME from AMCT.
+    """
+    exceptions = {str(k): v for k, v in (exceptions or {}).items()}
+    patterns = [(str(p).strip().upper(), str(c))
+                for c, p in zip(df_recipe_decoder["CHEM"], df_recipe_decoder["RECIPE_STRING_PATTERN"])
+                if pd.notna(p)]
+
+    chem_map = {}
+    for _, row in df_amct.iterrows():
+        oper = str(row["OPERATION"]).strip()
+        recipe_name = str(row["RECIPE_NAME"]).strip()
+        if oper in exceptions:
+            chem = exceptions[oper]
+        else:
+            chem = next((c for p, c in patterns if fnmatch.fnmatch(recipe_name.upper(), p)), "")
+        if oper not in chem_map or chem:
+            chem_map[oper] = (chem, recipe_name)
+    return chem_map
+
+
+def is_por_defred_key(key, por_keys):
+    """True if the defred group key matches a POR defect monitor layer.
+    Matching is prefix-tolerant: e.g. key '8V4ESF' matches POR entry '8V4ES'."""
+    norm = str(key).strip().upper().lstrip("#")
+    return any(norm.startswith(por) for por in por_keys)
+
+
+def format_defred_monitor(groups, require_full_set=False, por_keys=None, label=""):
     """Format the collected defred groups into the multi-line DefRed_Monitor string.
 
     groups: dict of {group_key: {suffix: oper}} in encounter order.
     require_full_set: if True, only keep groups containing both S and R (C optional).
+    por_keys: if given, only keep groups whose key matches a POR defect monitor layer.
+    label: optional label appended to each line (e.g. '(NON-POR)').
     """
     lines = []
     for key, suffix_map in groups.items():
+        if por_keys is not None and not is_por_defred_key(key, por_keys):
+            continue
         if require_full_set and not DEFRED_REQUIRED_SUFFIXES.issubset(suffix_map.keys()):
             continue
         if set(suffix_map.keys()) == {"C"}:
             continue  # classify-only group with no scan/review step -> dropped
         opers = [str(suffix_map[s]) for s in ("S", "R", "C") if s in suffix_map]
-        lines.append(f"{len(lines) + 1}.) {key} - ({', '.join(opers)})")
+        suffix_label = f" {label}" if label else ""
+        lines.append(f"{len(lines) + 1}.) {key} - ({', '.join(opers)}){suffix_label}")
     return "\n".join(lines)
 
 
-def build_output_table(df_lineview, cqt_opers=None, require_full_set=False):
+def build_output_table(df_lineview, cqt_opers=None, require_full_set=False, chem_map=None, por_keys=None):
     """Build the formatted output table from the processed lineview DataFrame.
 
     Walks the lineview rows in process order:
@@ -268,8 +371,15 @@ def build_output_table(df_lineview, cqt_opers=None, require_full_set=False):
         segment, they are dropped.
       - cqt_opers: set of operations within a queue time (from F_Lot_CQT_LookAhead);
         TGR/LEO ops in this set are flagged In_Queue.
+      - chem_map: {oper: (chem, recipe_name)} from AMCT/recipe decoder.
+      - por_keys: set of POR defect monitor layer keys (or None to disable POR
+        filtering). When active, only POR defred groups attach to blocks and
+        break runs; non-POR groups are collected separately and used as a
+        labeled fallback for blocks without a POR monitor, together with the
+        nearest POR monitor downstream in the same segment.
     """
     cqt_opers = cqt_opers or set()
+    chem_map = chem_map or {}
     blocks = []           # each block: {"segment", "rows": [lineview rows], "groups": {key: {suffix: oper}}, "cd": [(oper, long_desc)]}
     current_block = None  # block currently accepting TGR/LEO rows (contiguous run)
     last_block_by_segment = {}
@@ -290,7 +400,7 @@ def build_output_table(df_lineview, cqt_opers=None, require_full_set=False):
             if current_block is not None and current_block["segment"] == segment:
                 current_block["rows"].append((row, in_queue))
             else:
-                current_block = {"segment": segment, "rows": [(row, in_queue)], "groups": {}, "cd": [], "etest": {}}
+                current_block = {"segment": segment, "rows": [(row, in_queue)], "groups": {}, "nonpor_groups": {}, "cd": [], "etest": {}}
                 blocks.append(current_block)
                 etest_pending.append(current_block)
             last_block_by_segment[segment] = current_block
@@ -303,6 +413,19 @@ def build_output_table(df_lineview, cqt_opers=None, require_full_set=False):
             # they do not break the TGR/LEO run and do not attach to a block.
             if require_full_set and defred_resolved_map.get(key, key) not in defred_complete_keys:
                 continue
+
+            # Non-POR defred steps are treated like ordinary intermediate ops
+            # (they do not break the TGR/LEO run), but they are collected on
+            # the block as a labeled (NON-POR) fallback for blocks that end up
+            # with no POR monitor.
+            if por_keys is not None:
+                resolved_key = defred_resolved_map.get(key, key) if require_full_set else key
+                if not (is_por_defred_key(key, por_keys) or is_por_defred_key(resolved_key, por_keys)):
+                    block = last_block_by_segment.get(segment)
+                    if block is not None:
+                        suffix = str(row["Short Desc"]).strip()[-1].upper()
+                        block["nonpor_groups"].setdefault(key, {})[suffix] = row["Oper"]
+                    continue
 
             # A metro defred step ends the current TGR/LEO run; any TGR/LEO op
             # after this point starts a new block. Other intermediate ops
@@ -350,11 +473,31 @@ def build_output_table(df_lineview, cqt_opers=None, require_full_set=False):
             for block in targets:
                 block["etest"].setdefault(layer, []).append(str(row["Oper"]))
 
-    # Build output rows
+    # Build output rows. First pass: each block's POR defred monitor string
+    # (when por_keys is None, "groups" holds all defred groups -> previous behavior).
+    defred_strs = [format_defred_monitor(merge_defred_group_keys(block["groups"]), require_full_set=require_full_set)
+                   for block in blocks]
+
     out_rows = []
     process_order = 1
-    for block in blocks:
-        defred_str = format_defred_monitor(merge_defred_group_keys(block["groups"]), require_full_set=require_full_set)
+    for block_idx, block in enumerate(blocks):
+        defred_str = defred_strs[block_idx]
+
+        # Fallback for blocks with no POR monitor: show the block's non-POR
+        # layers labeled (NON-POR) plus the nearest POR monitor downstream in
+        # the same segment labeled (DOWNSTREAM LAYER).
+        if por_keys is not None and not defred_str:
+            parts = []
+            nonpor_str = format_defred_monitor(merge_defred_group_keys(block["nonpor_groups"]),
+                                               require_full_set=require_full_set, label=DEFRED_NON_POR_LABEL)
+            if nonpor_str:
+                parts.append(nonpor_str)
+            downstream_str = next((s for b, s in zip(blocks[block_idx + 1:], defred_strs[block_idx + 1:])
+                                   if s and b["segment"] == block["segment"]), "")
+            if downstream_str:
+                parts.append("\n".join(f"{line} {DEFRED_DOWNSTREAM_LABEL}" for line in downstream_str.split("\n")))
+            defred_str = "\n".join(parts)
+
         cd_str = "\n".join(oper for oper, _ in block["cd"])
         cd_desc_str = "\n".join(desc for _, desc in block["cd"])
         etest_str = format_etest(block["etest"])
@@ -362,10 +505,12 @@ def build_output_table(df_lineview, cqt_opers=None, require_full_set=False):
             # '#' blocks with no associated ETEST scan are end-of-line
             etest_str = "EOL ETEST"
         for row, in_queue in block["rows"]:
+            chem, _ = chem_map.get(str(row["Oper"]).strip(), ("", ""))
             out_rows.append({
                 "Process_Order": process_order,
                 "Segment": row["FIST Seg."],
-                "TGR_LEO_Operation": row["Oper"],
+                "LEO_Operation": row["Oper"],
+                "CHEM": chem,
                 "Operation_Long_Description": row["OPER_LONG_DESC"],
                 "Segment_Day": row["Day"],
                 "DefRed_Monitor": defred_str,
@@ -381,14 +526,14 @@ def build_output_table(df_lineview, cqt_opers=None, require_full_set=False):
 
 def write_formatted_output(df_output, output_path):
     """Write the output table to Excel with formatting:
-      - TGR_LEO_Operation cells colored by whether the long description contains '#'
+      - LEO_Operation cells colored by whether the long description contains '#'
       - Adjacent identical (non-empty) DefRed_Monitor cells merged
     """
     with pd.ExcelWriter(output_path, engine="openpyxl") as writer:
         df_output[OUTPUT_SCHEMA].to_excel(writer, sheet_name="LEO_TGR_Formatted", index=False)
         ws = writer.sheets["LEO_TGR_Formatted"]
 
-        oper_col = OUTPUT_SCHEMA.index("TGR_LEO_Operation") + 1
+        oper_col = OUTPUT_SCHEMA.index("LEO_Operation") + 1
         long_desc_col = OUTPUT_SCHEMA.index("Operation_Long_Description") + 1
         day_col = OUTPUT_SCHEMA.index("Segment_Day") + 1
         defred_col = OUTPUT_SCHEMA.index("DefRed_Monitor") + 1
@@ -414,7 +559,7 @@ def write_formatted_output(df_output, output_path):
             for col_idx in range(1, last_col + 1):
                 ws.cell(row=row_idx, column=col_idx).border = all_borders
 
-        # Color TGR_LEO_Operation cells based on '#' in the long description
+        # Color LEO_Operation cells based on '#' in the long description
         for row_idx in range(first_data_row, last_row + 1):
             long_desc = str(ws.cell(row=row_idx, column=long_desc_col).value or "")
             oper_cell = ws.cell(row=row_idx, column=oper_col)
@@ -480,7 +625,7 @@ def main():
     oper_list = ", ".join(f"'{oper}'" for oper in oper_list)
 
     # Run SQL Query to Obtain Operation Long Description
-    df_oper_long_desc = run_query(sql_oper_long_desc(oper_list=oper_list), F32_XEUS_CONN_PARAMS)
+    df_oper_long_desc = run_query(sql_oper_long_desc(oper_list=oper_list), F32_XEUS_CONN_PARAMS, msg="Obtaining Operation Long Description...")
 
     # Convert Operation columns to String for Merging DataFrames
     df_lineview["Oper"] = df_lineview["Oper"].astype(str)
@@ -493,18 +638,35 @@ def main():
     df_lineview = df_lineview.dropna(subset=["OPERATION"])
     df_lineview = df_lineview.drop(columns=["OPERATION"])
 
-    df_lineview.to_excel(r"C:\Users\vlondagi\source\repos\Miscellaneous_Python_Projects\LEO_TGR_Lot_Tagging\POTS_LineView_Processed.xlsx", sheet_name="Lineview_Processed")
+    df_lineview.to_excel(f"{ROOT_DIR}/POTS_LineView_Processed.xlsx", sheet_name="Lineview_Processed")
 
     # Build CQT Operlist
-    df_f32_cqt_oper_list = run_query(sql_cqt_oper_list(), F32_XEUS_CONN_PARAMS)
-    df_d1d_cqt_oper_list = run_query(sql_cqt_oper_list(), D1D_XEUS_CONN_PARAMS)
+    df_f32_cqt_oper_list = run_query(sql_cqt_oper_list(), F32_XEUS_CONN_PARAMS, msg="Obtaining F32 CQT Operlist...")
+    df_d1d_cqt_oper_list = run_query(sql_cqt_oper_list(), D1D_XEUS_CONN_PARAMS, msg="Obtaining D1D CQT Operlist...")
 
     df_cqt_oper_list = pd.concat([df_f32_cqt_oper_list, df_d1d_cqt_oper_list], ignore_index=True)
 
     cqt_opers = build_cqt_oper_set(df_cqt_oper_list)
 
+    # Run SQL Query to Obtain AMCT Reference
+    df_amct = run_query(sql_amct(), F32_XEUS_CONN_PARAMS, msg="Obtaining AMCT Reference...")
+
+    # Read in Recipe Decoder
+    df_recipe_decoder = pd.read_excel(RECIPE_DECODER, index_col=None)
+
+    # Read in POR Defect Monitor Layers
+    df_por_defect_monitor_layers = pd.read_csv(POR_DEFECT_MONITOR_LAYERS, index_col=None)
+
+    # Map Operations to CHEM / RECIPE_NAME via the Recipe Decoder (with exceptions override)
+    df_amct["OPERATION"] = df_amct["OPERATION"].astype(str)
+    chem_map = build_oper_chem_map(df_amct, df_recipe_decoder, exceptions=CHEM_EXCEPTIONS)
+
+    # Restrict DefRed Monitors to POR Defect Monitor Layers (or disable via POR_LAYERS_ONLY)
+    por_keys = build_por_layer_set(df_por_defect_monitor_layers) if POR_LAYERS_ONLY else None
+
     # Build Formatted Output Table (LEO/TGR Operations with DefRed Monitor Groups)
-    df_output = build_output_table(df_lineview, cqt_opers=cqt_opers, require_full_set=True)
+    df_output = build_output_table(df_lineview, cqt_opers=cqt_opers, require_full_set=True,
+                                   chem_map=chem_map, por_keys=por_keys)
 
     write_formatted_output(df_output, OUTPUT_XLSX)
     print(f"Wrote {len(df_output)} rows to {OUTPUT_XLSX}")
