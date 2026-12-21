@@ -5,6 +5,8 @@ import pandas as pd
 import numpy as np
 import warnings
 from openpyxl.styles import PatternFill, Alignment, Font, Border, Side
+from pathlib import Path
+import shutil
 
 
 # Setting Numpy Print Options to Suppress Scientific Notation Output
@@ -35,11 +37,17 @@ D1D_XEUS_CONN_PARAMS = {
 
 ROOT_DIR = "C:/Users/vlondagi/source/repos/Miscellaneous_Projects/LEO_TGR_Lot_Tagging/"
 
+LINE_VIEW_JSON_SRC = "\\\\azshfs.intel.com\\azanalysis$\\1278_MAODATA\\MfgEng\\POTS\\i_lineflow_process_node.json"
+
+LINE_VIEW_JSON = f"{ROOT_DIR}/i_lineflow_process_node.json"
+
 LINE_VIEW_CSV = f"{ROOT_DIR}/POTS_LineView.csv"
 
 RECIPE_DECODER = f"{ROOT_DIR}/LEO_TGR_Recipe_Decoder.xlsx"
 
 POR_DEFECT_MONITOR_LAYERS = f"{ROOT_DIR}/POR_Defect_Monitor_Layers.csv"
+
+JSON_KEYS = ["operation", "oper_short_desc", "segment_day", "layer_name", "area", "module", "ceid", "cqt_text", "cqt_reason", "is_cqt_operation"]
 
 LINE_VIEW_COLS_TO_DROP = ["#", "TL", "UE", "Week", "FLS", "UTP", "Qual", "Inv", "PROD", "No Path", "IP", "PROD IP", "Hold", 
                           "Hot", "Stores", "CS Outs", "CW Outs", "CW Prod Outs", "PS Outs", "DB", "PW Outs", "PW Prod Outs", 
@@ -93,19 +101,19 @@ def sql_oper_long_desc(oper_list):
     return sql_oper_long_desc
 
 
-def sql_cqt_oper_list():
-    sql_cqt_oper_list = f"""
-    SELECT DISTINCT
-          cq1.start_oper AS start_oper
-         ,cq1.end_oper AS end_oper
-         ,cq1.cqt_loop AS cqt_loop
-         ,cq1.oper_list AS oper_list
-FROM 
-F_Lot_CQT_LookAhead cq1
-WHERE
-              cq1.cqt_loop Is Not Null"""
+# def sql_cqt_oper_list():
+#     sql_cqt_oper_list = f"""
+#     SELECT DISTINCT
+#           cq1.start_oper AS start_oper
+#          ,cq1.end_oper AS end_oper
+#          ,cq1.cqt_loop AS cqt_loop
+#          ,cq1.oper_list AS oper_list
+# FROM 
+# F_Lot_CQT_LookAhead cq1
+# WHERE
+#               cq1.cqt_loop Is Not Null"""
 
-    return sql_cqt_oper_list
+#     return sql_cqt_oper_list
 
 
 def sql_amct(*args, **kwargs):
@@ -176,6 +184,26 @@ def run_query(sql, connection_params, print_cols=False, print_head=False, msg=No
         # Ensure the connection is closed
         if connection:
             connection.close()
+
+    return df
+
+
+def copy_lineview_json(src_path, dest_path):
+    try:
+        shutil.copy2(src_path, dest_path)
+        print(f"Copied {src_path} to {dest_path}")
+    except Exception as e:
+        print(f"An error occurred while copying JSON file: {e}")
+
+
+def convert_json_to_csv(json_file, desired_keys):
+    desired_keys = desired_keys
+    head = ["Oper", "Short Desc", "Day", "FIST Seg", "Area", "Module", "CEID", "CQT Text", "CQT Reason", "Is CQT Operation"]
+
+    df = pd.read_json(json_file)
+    df = df[desired_keys]
+    df.columns = head
+    df.to_csv(f"{ROOT_DIR}/POTS_LineView_from_JSON.csv", index=True)
 
     return df
 
@@ -392,7 +420,7 @@ def build_output_table(df_lineview, cqt_opers=None, require_full_set=False, chem
         defred_resolved_map, defred_complete_keys = compute_complete_defred_keys(df_lineview)
 
     for _, row in df_lineview.iterrows():
-        segment = row["FIST Seg."]
+        segment = row["FIST Seg"]
 
         if is_tgr_leo(row):
             # Queue-time flag applies only to the TGR/LEO operation itself
@@ -508,7 +536,7 @@ def build_output_table(df_lineview, cqt_opers=None, require_full_set=False, chem
             chem, _ = chem_map.get(str(row["Oper"]).strip(), ("", ""))
             out_rows.append({
                 "Process_Order": process_order,
-                "Segment": row["FIST Seg."],
+                "Segment": row["FIST Seg"],
                 "LEO_Operation": row["Oper"],
                 "CHEM": chem,
                 "Operation_Long_Description": row["OPER_LONG_DESC"],
@@ -611,14 +639,19 @@ def write_formatted_output(df_output, output_path):
 
 
 def main():
+    # Copy the input file to the output file path before processing, so that the output file is always created even if an error occurs
+    copy_lineview_json(LINE_VIEW_JSON_SRC, LINE_VIEW_JSON)
+    
     # Read in Lineview CSV and Preprocess
-    df_lineview = pd.read_csv(LINE_VIEW_CSV)
+    # df_lineview = pd.read_csv(LINE_VIEW_CSV)
+    df_lineview = convert_json_to_csv(LINE_VIEW_JSON, JSON_KEYS)
 
     # Drop Unnecessary Columns
-    df_lineview = df_lineview.drop(labels=LINE_VIEW_COLS_TO_DROP, axis=1)
+    # df_lineview = df_lineview.drop(labels=LINE_VIEW_COLS_TO_DROP, axis=1)
 
     # Drop Rework Segments (Segment names starting with RW)
-    df_lineview = df_lineview[~df_lineview["FIST Seg."].astype(str).str.startswith("RW")]
+    df_lineview = df_lineview[~df_lineview["FIST Seg"].astype(str).str.startswith("RW")]
+    # df_lineview = df_lineview[~df_lineview["layer_name"].astype(str).str.startswith("RW")]
 
     # Generate Operation List for SQL Query
     oper_list = df_lineview["Oper"].to_list()
@@ -641,12 +674,14 @@ def main():
     df_lineview.to_excel(f"{ROOT_DIR}/POTS_LineView_Processed.xlsx", sheet_name="Lineview_Processed")
 
     # Build CQT Operlist
-    df_f32_cqt_oper_list = run_query(sql_cqt_oper_list(), F32_XEUS_CONN_PARAMS, msg="Obtaining F32 CQT Operlist...")
-    df_d1d_cqt_oper_list = run_query(sql_cqt_oper_list(), D1D_XEUS_CONN_PARAMS, msg="Obtaining D1D CQT Operlist...")
+    # df_f32_cqt_oper_list = run_query(sql_cqt_oper_list(), F32_XEUS_CONN_PARAMS, msg="Obtaining F32 CQT Operlist...")
+    # df_d1d_cqt_oper_list = run_query(sql_cqt_oper_list(), D1D_XEUS_CONN_PARAMS, msg="Obtaining D1D CQT Operlist...")
 
-    df_cqt_oper_list = pd.concat([df_f32_cqt_oper_list, df_d1d_cqt_oper_list], ignore_index=True)
+    # df_cqt_oper_list = pd.concat([df_f32_cqt_oper_list, df_d1d_cqt_oper_list], ignore_index=True)
 
-    cqt_opers = build_cqt_oper_set(df_cqt_oper_list)
+    # cqt_opers = build_cqt_oper_set(df_cqt_oper_list)
+    
+    cqt_opers = set(df_lineview[df_lineview["Is CQT Operation"] == "Y"]["Oper"].to_list())
 
     # Run SQL Query to Obtain AMCT Reference
     df_amct = run_query(sql_amct(), F32_XEUS_CONN_PARAMS, msg="Obtaining AMCT Reference...")
@@ -675,3 +710,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+   
