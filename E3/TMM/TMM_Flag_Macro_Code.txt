@@ -1,0 +1,412 @@
+Sub ClearImportTables()
+
+Worksheets("Import_TMM_Flags_from_DOTS").Activate
+Range("A1").Select
+ActiveCell.CurrentRegion.Select
+Selection.Clear
+
+Worksheets("Import_TMM_Flags_from_DOTS").Select
+Range("A1").Select
+
+
+End Sub
+
+Sub DeleteExtraSheets()
+
+Dim NumSheets As Integer
+NumSheets = Application.Sheets.Count
+
+Worksheets(1).Select
+
+Do While NumSheets > 1
+    Worksheets(NumSheets).Delete
+    NumSheets = NumSheets - 1
+Loop
+
+End Sub
+
+Sub TMM_Calculations_Temp()
+
+Worksheets(2).Select
+Range("A1").Select
+ActiveCell.CurrentRegion.Select
+Selection.Clear
+ActiveSheet.Range("A1").Select
+
+Worksheets(1).Range("A1").CurrentRegion.AutoFilter Field:=12, Criteria1:="1", Operator:=xlFilterValues
+
+Worksheets(1).Select
+ActiveSheet.Range("E:K,Y:Y,AI:AI,AK:AM").Select
+Selection.Copy
+Worksheets(2).Select
+ActiveSheet.Range("A1").PasteSpecial Paste:=xlPasteValues
+Application.CutCopyMode = False
+
+
+Dim table_rows, table_cols As Long
+table_rows = Sheets("TMM_Calculations_Temp").Cells(Rows.Count, 1).End(xlUp).Row
+table_cols = Sheets("TMM_Calculations_Temp").Cells(1, Columns.Count).End(xlToLeft).Column
+                       
+Dim ActiveRange As Range
+Set ActiveRange = Range(Cells(1, 1), Cells(table_rows, table_cols))
+
+ActiveRange.Sort _
+    Key1:=Range("A:A"), _
+    Order1:=xlAscending, _
+    Key2:=Range("C:C"), _
+    Order2:=xlAscending, _
+    Header:=xlYes
+    
+Application.Wait (Now + TimeValue("00:00:00"))
+
+Dim SetRange As Range
+Set SetRange = Range("AZ1").End(xlToLeft)
+
+Columns(2).Insert
+Range("B1").Select
+ActiveCell.Value = "Chamber"
+ActiveCell.Offset(1, 0).Select
+ActiveCell.FormulaR1C1 = _
+    "=IF(RC[1]="""","""",IF(LEN(RC[1])=11,RIGHT(RC[1],4),RIGHT(RC[1],5)))"
+ActiveCell.Select
+If table_rows = 2 Then
+Else
+Selection.AutoFill Destination:=Range(ActiveCell, Cells(table_rows, "B"))
+End If
+
+
+Dim FSM_CA As Integer
+
+Cells.Find(What:="Fleet Screened Mean", After:=ActiveCell, LookIn:=xlFormulas, LookAt:=xlPart, _
+    SearchOrder:=xlByColumns, SearchDirection:=xlNext, MatchCase:=False, SearchFormat:=False).Activate
+    
+FSM_CA = ActiveCell.Column
+ActiveCell.Value = "FSM_Temp"
+Columns(FSM_CA + 1).Insert
+
+Cells(1, FSM_CA + 1).Select
+ActiveCell.Value = "Fleet Mean"
+ActiveCell.Offset(1, 0).Select
+ActiveCell.FormulaR1C1 = _
+    "=IF(OR(RC[-3]=""ExhaustPress"",RC[-3]=""CC3H2O2Flow"",RC[-3]=""CC3DIWFlow"",RC[-3]=""CC3Conc1""),ROUND(RC[-1],1),ROUND((RC[-1]/10),1))"
+ActiveCell.Select
+If table_rows = 2 Then
+Else
+Selection.AutoFill Destination:=Range(ActiveCell, Cells(table_rows, FSM_CA + 1))
+End If
+
+Dim TSM_CA As Integer
+
+Cells.Find(What:="Tool Screened Mean", After:=ActiveCell, LookIn:=xlFormulas, LookAt:=xlPart, _
+    SearchOrder:=xlByColumns, SearchDirection:=xlNext, MatchCase:=False, SearchFormat:=False).Activate
+    
+TSM_CA = ActiveCell.Column
+ActiveCell.Value = "TSM_Temp"
+Columns(TSM_CA + 1).Insert
+
+Cells(1, TSM_CA + 1).Select
+ActiveCell.Value = "Tool Mean"
+ActiveCell.Offset(1, 0).Select
+ActiveCell.FormulaR1C1 = _
+    "=IF(OR(RC[-5]=""ExhaustPress"",RC[-5]=""CC3H2O2Flow"",RC[-5]=""CC3DIWFlow"",RC[-5]=""CC3Conc1""),ROUND(RC[-1],1),ROUND((RC[-1]/10),1))"
+ActiveCell.Select
+If table_rows = 2 Then
+Else
+Selection.AutoFill Destination:=Range(ActiveCell, Cells(table_rows, TSM_CA + 1))
+End If
+
+Dim LW_CA As Integer
+
+Cells.Find(What:="Lower Warning", After:=ActiveCell, LookIn:=xlFormulas, LookAt:=xlPart, _
+    SearchOrder:=xlByColumns, SearchDirection:=xlNext, MatchCase:=False, SearchFormat:=False).Activate
+    
+LW_CA = ActiveCell.Column
+ActiveCell.Value = "LW_Temp"
+Columns(LW_CA + 1).Insert
+
+Cells(1, LW_CA + 1).Select
+ActiveCell.Value = "Lower Warning"
+ActiveCell.Offset(1, 0).Select
+ActiveCell.FormulaR1C1 = _
+    "=IF(OR(RC[-7]=""ExhaustPress"",RC[-7]=""CC3H2O2Flow"",RC[-7]=""CC3DIWFlow""),RC[-1],RC[-1]/10)"
+ActiveCell.Select
+If table_rows = 2 Then
+Else
+Selection.AutoFill Destination:=Range(ActiveCell, Cells(table_rows, LW_CA + 1))
+End If
+
+Dim UW_CA As Integer
+
+Cells.Find(What:="Upper Warning", After:=ActiveCell, LookIn:=xlFormulas, LookAt:=xlPart, _
+    SearchOrder:=xlByColumns, SearchDirection:=xlNext, MatchCase:=False, SearchFormat:=False).Activate
+    
+UW_CA = ActiveCell.Column
+ActiveCell.Value = "UW_Temp"
+Columns(UW_CA + 1).Insert
+
+Cells(1, UW_CA + 1).Select
+ActiveCell.Value = "Upper Warning"
+ActiveCell.Offset(1, 0).Select
+ActiveCell.FormulaR1C1 = _
+    "=IF(OR(RC[-9]=""ExhaustPress"",RC[-9]=""CC3H2O2Flow"",RC[-9]=""CC3DIWFlow""),RC[-1],RC[-1]/10)"
+ActiveCell.Select
+If table_rows = 2 Then
+Else
+Selection.AutoFill Destination:=Range(ActiveCell, Cells(table_rows, UW_CA + 1))
+End If
+
+Dim TMM1_Low_CA As Integer
+
+SetRange.Offset(0, 1).Select
+ActiveCell.Value = "TMM1 Low"
+ActiveCell.Offset(1, 0).Select
+TMM1_Low_CA = ActiveCell.Column
+ActiveCell.FormulaR1C1 = _
+    "=ROUNDUP(((-1.5*(RC[-2]-RC[-4])/6)+RC[-8]),2)"
+ActiveCell.Select
+If table_rows = 2 Then
+Else
+Selection.AutoFill Destination:=Range(ActiveCell, Cells(table_rows, TMM1_Low_CA))
+End If
+
+Dim TMM1_High_CA As Integer
+
+SetRange.Offset(0, 2).Select
+ActiveCell.Value = "TMM1 High"
+ActiveCell.Offset(1, 0).Select
+TMM1_High_CA = ActiveCell.Column
+ActiveCell.FormulaR1C1 = _
+    "=ROUNDDOWN(((1.5*(RC[-3]-RC[-5])/6)+RC[-9]),2)"
+ActiveCell.Select
+If table_rows = 2 Then
+Else
+Selection.AutoFill Destination:=Range(ActiveCell, Cells(table_rows, TMM1_High_CA))
+End If
+
+Dim Tool_Parameter_Limit_CA As Integer
+
+SetRange.Offset(0, 3).Select
+ActiveCell.Value = "Tool Parameter Limit"
+ActiveCell.Offset(1, 0).Select
+Tool_Parameter_Limit_CA = ActiveCell.Column
+ActiveCell.FormulaR1C1 = _
+    "=IF(RC[-3]<0,RC[-2],RC[-1])"
+ActiveCell.Select
+If table_rows = 2 Then
+Else
+Selection.AutoFill Destination:=Range(ActiveCell, Cells(table_rows, Tool_Parameter_Limit_CA))
+End If
+
+SetRange.Offset(0, 4).Select
+ActiveCell.Value = "Test"
+ActiveCell.Offset(1, 0).Select
+
+Dim MainString As String
+Dim SubString As String
+Dim i, pos As Integer
+
+SubString = "Temp"
+
+For i = 2 To table_rows
+    MainString = Cells(i, 7).Value
+    pos = InStr(MainString, SubString)
+    If pos <> 0 Then
+        Cells(i, "U").Value = "C"
+    ElseIf Cells(i, 7).Value = "ExhaustPress" Then
+        Cells(i, "U").Value = "kPa"
+    ElseIf Right(Cells(i, 7).Value, 4) = "Conc" Then
+        Cells(i, "U").Value = "ppm"
+    Else
+        Cells(i, "U").Value = "mL/min"
+    End If
+Next i
+
+
+Dim FE_CA As Integer
+SetRange.Offset(0, 5).Select
+ActiveCell.Value = "Flag Elimination"
+ActiveCell.Offset(1, 0).Select
+FE_CA = ActiveCell.Column
+ActiveCell.FormulaR1C1 = _
+    "=CONCATENATE(RC[-14],"" needs to be "", IF(RC[-5]<0,""ABOVE "",""BELOW ""),RC[-2],RC[-1])"
+ActiveCell.Select
+If table_rows = 2 Then
+Else
+Selection.AutoFill Destination:=Range(ActiveCell, Cells(table_rows, FE_CA))
+End If
+
+Columns("A:Z").EntireColumn.AutoFit
+
+End Sub
+
+Sub TMM_Flag_Report_Build()
+
+Dim table_rows As Integer
+table_rows = Sheets(2).Cells(Rows.Count, 1).End(xlUp).Row
+
+
+Worksheets("TMM_Calculations_Temp").Select
+Range("A1:AZ" & table_rows).Select
+Selection.Copy
+Worksheets(3).Select
+ActiveSheet.Range("B6").PasteSpecial Paste:=xlPasteValues
+
+
+Range("B:C,F:F,J:J,L:L,N:R,U:V").Delete
+
+Range("I:J").EntireColumn.Insert
+
+Range("M:M").Cut Range("I:I")
+Range("J6").Select
+ActiveCell.Value = "ECD / NOTES"
+
+Range("K6").Select
+ActiveCell.Value = "TMM Lower Limit"
+
+Range("L6").Select
+ActiveCell.Value = "TMM Upper Limit"
+
+Range("B6").Select
+ActiveCell.CurrentRegion.Select
+Selection.Font.Bold = True
+
+ With Selection.Borders(xlEdgeLeft)
+        .LineStyle = xlContinuous
+        .ColorIndex = 0
+        .TintAndShade = 0
+        .Weight = xlThin
+    End With
+    With Selection.Borders(xlEdgeTop)
+        .LineStyle = xlContinuous
+        .ColorIndex = 0
+        .TintAndShade = 0
+        .Weight = xlThin
+    End With
+    With Selection.Borders(xlEdgeBottom)
+        .LineStyle = xlContinuous
+        .ColorIndex = 0
+        .TintAndShade = 0
+        .Weight = xlThin
+    End With
+    With Selection.Borders(xlEdgeRight)
+        .LineStyle = xlContinuous
+        .ColorIndex = 0
+        .TintAndShade = 0
+        .Weight = xlThin
+    End With
+    With Selection.Borders(xlInsideVertical)
+        .LineStyle = xlContinuous
+        .ColorIndex = 0
+        .TintAndShade = 0
+        .Weight = xlThin
+    End With
+    With Selection.Borders(xlInsideHorizontal)
+        .LineStyle = xlContinuous
+        .ColorIndex = 0
+        .TintAndShade = 0
+        .Weight = xlThin
+    End With
+
+Range("B1").Select
+ActiveCell.Value = ">2 Week Flag"
+Selection.Interior.ColorIndex = 3
+Selection.Font.Color = vbWhite
+
+
+ActiveCell.Offset(1, 0).Select
+ActiveCell.Value = "2 Week Flag"
+Selection.Interior.ColorIndex = 6
+
+ActiveCell.Offset(1, 0).Select
+ActiveCell.Value = "New Flag"
+
+
+ActiveCell.Offset(1, 0).Select
+ActiveCell.Value = "Flag Addressed"
+Selection.Interior.ColorIndex = 43
+
+Range("A:AZ").EntireColumn.AutoFit
+
+Range("B2").Select
+ActiveCell.CurrentRegion.Select
+Selection.HorizontalAlignment = xlCenter
+
+ With Selection.Borders(xlEdgeLeft)
+        .LineStyle = xlContinuous
+        .ColorIndex = 0
+        .TintAndShade = 0
+        .Weight = xlThin
+    End With
+    With Selection.Borders(xlEdgeTop)
+        .LineStyle = xlContinuous
+        .ColorIndex = 0
+        .TintAndShade = 0
+        .Weight = xlThin
+    End With
+    With Selection.Borders(xlEdgeBottom)
+        .LineStyle = xlContinuous
+        .ColorIndex = 0
+        .TintAndShade = 0
+        .Weight = xlThin
+    End With
+    With Selection.Borders(xlEdgeRight)
+        .LineStyle = xlContinuous
+        .ColorIndex = 0
+        .TintAndShade = 0
+        .Weight = xlThin
+    End With
+    With Selection.Borders(xlInsideVertical)
+        .LineStyle = xlContinuous
+        .ColorIndex = 0
+        .TintAndShade = 0
+        .Weight = xlThin
+    End With
+    With Selection.Borders(xlInsideHorizontal)
+        .LineStyle = xlContinuous
+        .ColorIndex = 0
+        .TintAndShade = 0
+        .Weight = xlThin
+    End With
+
+
+With Worksheets("TMM_Flag_Summary_Report").Columns("J")
+    .ColumnWidth = .ColumnWidth * 6
+End With
+
+Range("B6:L6").Select
+Selection.HorizontalAlignment = xlCenter
+Selection.Interior.ColorIndex = 23
+Selection.Font.Color = vbWhite
+
+Range("A1").Select
+
+
+End Sub
+
+Sub TMM_Flag_Summary_Report()
+
+Application.ScreenUpdating = False
+
+Worksheets(1).Name = "Import_TMM_Flags_from_DOTS"
+Worksheets(1).Activate
+
+' Call ClearImportTables
+Call DeleteExtraSheets
+
+Worksheets.Add After:=ActiveSheet
+Worksheets(2).Name = "TMM_Calculations_Temp"
+Worksheets(2).Activate
+Worksheets.Add After:=ActiveSheet
+Worksheets(3).Name = "TMM_Flag_Summary_Report"
+
+Call TMM_Calculations_Temp
+Call TMM_Flag_Report_Build
+
+
+    
+Application.ScreenUpdating = True
+
+
+End Sub
+
+
