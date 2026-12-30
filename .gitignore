@@ -65,6 +65,7 @@ dist/
 Resources/
 .github/copilot-instructions.md
 *_tmp_test*
+E3/TMM/TMM_by_Entity.csv
 
 # Local GitHub token for private-repo update checks
 .github_token
